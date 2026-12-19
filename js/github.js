@@ -1,18 +1,30 @@
 (function () {
   const cfg = window.LACE_CONFIG;
 
-  function explain(status, payload) {
-    const message = (payload && payload.message) || "";
-    if (status === 401) return "令牌无效或已过期，请重新生成后再粘贴。";
-    if (status === 403 && /rate limit/i.test(message)) return "GitHub 接口次数已用完，请稍后再试。";
-    if (status === 403) return "这个令牌不能写入样品库。请确认已授予 Contents 的读写权限。";
-    if (status === 404) return "找不到仓库 " + cfg.owner + "/" + cfg.repo + "。";
-    if (status === 409 || status === 422) return "云端样品库刚刚被更新，请再试一次。";
-    return message ? "云端保存失败：" + message : "云端保存失败（" + status + "）。";
+  function explain(response, message, step) {
+    const status = response.status;
+    const prefix = step + "失败（HTTP " + status + "）。";
+    const detail = message ? "GitHub：" + message : "";
+    if (status === 401) return prefix + "令牌无效、已过期或已撤销，请在管理页重新验证令牌。";
+    if (status === 429 || (status === 403 && (/rate limit|abuse detection/i.test(message) ||
+      response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after")))) {
+      return prefix + "GitHub 暂时限制了请求频率，请稍后再试。" + detail;
+    }
+    if (/GH006|GH013|protected branch|repository rule/i.test(message)) {
+      return prefix + "GitHub 的分支规则拒绝了这次写入。" + detail;
+    }
+    if ((status === 403 || status === 404) && /resource not accessible|permission|write access/i.test(message)) {
+      return prefix + "请核对当前令牌所属账号有仓库写权限，且令牌授权了 " + cfg.owner + "/" + cfg.repo + " 的 Contents 读写权限。" + detail;
+    }
+    if (status === 409 || (status === 422 && /fast.forward|reference update failed/i.test(message))) {
+      return prefix + "云端分支可能刚有更新，请重新执行操作。" + detail;
+    }
+    return prefix + detail + (status === 404 ? "请确认当前令牌可以访问这个仓库。" : "");
   }
 
   async function gh(token, path, options) {
     const opts = options || {};
+    const step = opts.step || "访问 GitHub";
     const res = await fetch("https://api.github.com" + path, {
       method: opts.method || "GET",
       headers: {
@@ -22,15 +34,20 @@
         "Content-Type": "application/json"
       },
       body: opts.body ? JSON.stringify(opts.body) : undefined
+    }).catch(function () {
+      throw new Error(step + "失败。无法连接 GitHub，请检查网络后重试。");
     });
     const text = await res.text();
     let payload = null;
     if (text) {
       try { payload = JSON.parse(text); }
-      catch (err) { payload = { message: text.slice(0, 180) }; }
+      catch (err) { payload = { message: /^\s*</.test(text) ? "" : text }; }
     }
     if (!res.ok) {
-      const error = new Error(explain(res.status, payload));
+      const message = typeof payload?.message === "string"
+        ? payload.message.split(token).join("[已隐藏]").replace(/\s+/g, " ").trim().slice(0, 240)
+        : "";
+      const error = new Error(explain(res, message, step));
       error.status = res.status;
       throw error;
     }
@@ -68,10 +85,10 @@
   }
 
   async function verify(token) {
-    const user = await gh(token, "/user");
-    const repo = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo);
+    const user = await gh(token, "/user", { step: "验证令牌账号" });
+    const repo = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo, { step: "检查仓库访问权限" });
     if (repo.permissions && repo.permissions.push === false) {
-      throw new Error("这个账号只能查看样品库，不能写入。请使用有写入权限的令牌。");
+      throw new Error("当前令牌以 " + user.login + " 访问仓库，GitHub 未授予写入权限。请使用拥有仓库写权限的账号创建令牌，并检查令牌是否选中了该仓库。");
     }
     return {
       login: user.login,
@@ -80,21 +97,19 @@
   }
 
   async function readIndex(token) {
-    try {
-      const data = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/contents/" + cfg.indexPath + "?ref=" + cfg.branch, { accept: "application/vnd.github.raw+json" });
-      return normalizeIndex(data);
-    } catch (err) {
-      if (err.status === 404) return emptyIndex();
-      throw err;
-    }
+    const data = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/contents/" + cfg.indexPath + "?ref=" + cfg.branch, {
+      accept: "application/vnd.github.raw+json", step: "读取样本索引"
+    });
+    if (!Array.isArray(data?.samples)) throw new Error("读取样本索引失败。GitHub 返回的索引格式不正确。");
+    return normalizeIndex(data);
   }
 
   async function commitFiles(token, spec) {
     const onProgress = spec.onProgress || function () {};
     onProgress("正在读取云端样品库…", null);
-    const refData = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/ref/heads/" + cfg.branch);
+    const refData = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/ref/heads/" + cfg.branch, { step: "读取仓库分支" });
     const parent = refData.object.sha;
-    const commit = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/commits/" + parent);
+    const commit = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/commits/" + parent, { step: "读取最新提交" });
     const files = spec.files || [];
     const deletions = spec.deletions || [];
     const tree = [];
@@ -105,7 +120,9 @@
         ? { content: file.text, encoding: "utf-8" }
         : { content: file.base64, encoding: "base64" };
       const blob = await withRetry(function () {
-        return gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/blobs", { method: "POST", body: body });
+        return gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/blobs", {
+          method: "POST", body: body, step: file.path === cfg.indexPath ? "上传样本索引" : "上传样品图片"
+        });
       });
       tree.push({ path: file.path, mode: "100644", type: "blob", sha: blob.sha });
     }
@@ -116,14 +133,17 @@
     onProgress("正在更新索引…", 0.96);
     const nextTree = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/trees", {
       method: "POST",
+      step: "整理提交文件",
       body: { base_tree: commit.tree.sha, tree: tree }
     });
     const nextCommit = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/commits", {
       method: "POST",
+      step: "创建样本库提交",
       body: { message: spec.message, tree: nextTree.sha, parents: [parent] }
     });
     await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/refs/heads/" + cfg.branch, {
       method: "PATCH",
+      step: "更新 " + cfg.branch + " 分支",
       body: { sha: nextCommit.sha }
     });
     onProgress("已写入云端", 1);

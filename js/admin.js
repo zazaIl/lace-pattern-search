@@ -11,6 +11,7 @@
   const dropzone = document.querySelector("#dropzone");
   const queueEl = document.querySelector("#queue");
   const uploadBtn = document.querySelector("#upload");
+  const uploadError = document.querySelector("#uploadError");
   const filterInput = document.querySelector("#filter");
   const libraryEl = document.querySelector("#library");
   const libCount = document.querySelector("#libCount");
@@ -36,6 +37,19 @@
   function setStatus(on, text) {
     statusEl.dataset.state = on ? "on" : "off";
     statusEl.textContent = text;
+  }
+
+  function showUploadError(message) {
+    uploadError.hidden = !message;
+    uploadError.textContent = message || "";
+  }
+
+  function cleanToken(value) {
+    return String(value || "").trim().replace(/^Bearer\s+/i, "").trim();
+  }
+
+  function tokenVerified() {
+    return state.connected && cleanToken(tokenInput.value) === state.token;
   }
 
   function setProgress(text, ratio) {
@@ -77,7 +91,7 @@
       return;
     }
     queueEl.hidden = false;
-    uploadBtn.disabled = state.busy || !state.connected;
+    uploadBtn.disabled = state.busy || !tokenVerified();
     state.queue.forEach(function (item) {
       const img = LaceUI.el("img", { src: item.url, alt: "" });
       const name = LaceUI.el("input", {
@@ -179,29 +193,34 @@
   }
 
   async function connect(token) {
-    const clean = String(token || "").replace(/^Bearer\s+/i, "").trim();
+    if (state.busy) return;
+    const clean = cleanToken(token);
     if (!clean) {
       LaceUI.toast("请先粘贴访问令牌。");
       return;
     }
     setBusy(true);
+    showUploadError();
     setStatus(false, "正在验证…");
     try {
       const info = await LaceGitHub.verify(clean);
+      state.index = await LaceGitHub.readIndex(clean);
+      localStorage.setItem(TOKEN_KEY, clean);
       state.token = clean;
       state.connected = true;
       state.login = info.login;
-      localStorage.setItem(TOKEN_KEY, clean);
-      setStatus(true, "已连接 " + info.login);
+      setStatus(true, "已验证账号 " + info.login);
       if (info.privateRepo) {
         LaceUI.toast("仓库目前是私有的，免费 GitHub Pages 无法公开访问。请把仓库设为 Public。");
       }
-      await refreshIndex();
-      renderQueue();
+      renderLibrary();
     } catch (err) {
+      state.token = "";
       state.connected = false;
+      state.login = "";
       if (err.status === 401) localStorage.removeItem(TOKEN_KEY);
       setStatus(false, "未连接");
+      showUploadError(err.message || "连接失败");
       LaceUI.toast(err.message || "连接失败");
     } finally {
       setBusy(false);
@@ -216,6 +235,7 @@
     localStorage.removeItem(TOKEN_KEY);
     tokenInput.value = "";
     setStatus(false, "未连接");
+    showUploadError();
     renderQueue();
     refreshIndex().catch(function () { renderLibrary(); });
   }
@@ -253,13 +273,14 @@
   }
 
   async function uploadQueue() {
-    if (!state.connected || state.busy) return;
+    if (!tokenVerified() || state.busy) return;
     if (!state.queue.length) return;
     if (namesDirty()) {
       LaceUI.toast("有未保存的编号修改。请先保存，或先完成这次上传。");
       return;
     }
     setBusy(true);
+    showUploadError();
     const pending = state.queue.slice();
     try {
       const prepared = [];
@@ -321,7 +342,9 @@
       await refreshIndex();
       LaceUI.toast("已写入云端。公开页面通常会在一两分钟内更新。");
     } catch (err) {
-      LaceUI.toast(err.message || "上传失败");
+      const message = err.message || "上传失败";
+      showUploadError(message);
+      LaceUI.toast(message);
     } finally {
       clearProgress();
       setBusy(false);
@@ -330,8 +353,8 @@
   }
 
   async function saveNames() {
-    if (!state.connected || state.busy) {
-      LaceUI.toast("请先连接云端，才能保存编号。");
+    if (!tokenVerified() || state.busy) {
+      LaceUI.toast("请先验证当前令牌，才能保存编号。");
       return;
     }
     const edits = {};
@@ -371,8 +394,8 @@
   }
 
   async function removeSample(sample) {
-    if (!state.connected) {
-      LaceUI.toast("请先连接云端，才能删除样品。");
+    if (!tokenVerified()) {
+      LaceUI.toast("请先验证当前令牌，才能删除样品。");
       return;
     }
     if (state.busy) return;
@@ -401,8 +424,8 @@
   }
 
   async function rebuild() {
-    if (!state.connected || state.busy) {
-      LaceUI.toast("请先连接云端。");
+    if (!tokenVerified() || state.busy) {
+      LaceUI.toast("请先验证当前令牌。");
       return;
     }
     if (!state.index.samples.length) {
@@ -446,6 +469,11 @@
     toggleToken.textContent = show ? "隐藏" : "显示";
   });
   connectBtn.addEventListener("click", function () { connect(tokenInput.value); });
+  tokenInput.addEventListener("input", function () {
+    const changed = state.connected && cleanToken(tokenInput.value) !== state.token;
+    if (state.connected) setStatus(!changed, changed ? "令牌已修改，请重新验证" : "已验证账号 " + state.login);
+    renderQueue();
+  });
   disconnectBtn.addEventListener("click", disconnect);
   browseBtn.addEventListener("click", function () { fileInput.click(); });
   dropzone.addEventListener("click", function (event) {

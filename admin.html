@@ -47,21 +47,21 @@
       </div>
       <label class="field">访问令牌
         <span class="token-row">
-          <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_ 或 ghp_ 开头的令牌">
+          <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_ 或 ghp_ 开头的令牌" data-busy>
           <button id="toggleToken" class="btn btn-ghost" type="button">显示</button>
         </span>
       </label>
       <div class="row-actions">
         <button id="connect" class="btn btn-primary" type="button" data-busy>验证连接</button>
-        <button id="disconnect" class="btn btn-ghost" type="button">断开</button>
+        <button id="disconnect" class="btn btn-ghost" type="button" data-busy>断开</button>
       </div>
       <details class="guide">
         <summary>如何创建令牌、上传和删除</summary>
         <h3>创建访问令牌</h3>
         <ol>
           <li>用 zazaIl 登录 GitHub，打开 Settings → Developer settings → Personal access tokens。</li>
-          <li>建议选择 Fine-grained token。Repository access 只勾选 <code>lace-pattern-search</code>。</li>
-          <li>Permissions 里把 Contents 设为 Read and write，然后生成令牌。</li>
+          <li>选择 Fine-grained token。Resource owner 选择 <code>zazaIl</code>，Repository access 选中 <code>lace-pattern-search</code>。</li>
+          <li>在 Repository permissions 里把 Contents 设为 Read and write，然后生成令牌。</li>
           <li>把令牌粘贴到上面，点击「验证连接」。它只写在这台浏览器的本地存储里，不会进入网页代码。</li>
         </ol>
         <h3>上传样品</h3>
@@ -100,6 +100,7 @@
         <p id="progressText"></p>
       </div>
       <button id="upload" class="btn btn-primary" type="button" data-busy disabled>写入样品库</button>
+      <p id="uploadError" class="note" role="alert" hidden></p>
     </section>
 
     <section class="card-block">
@@ -127,7 +128,7 @@
   <script src="js/features.js?v=5"></script>
   <script src="js/ui.js"></script>
   <script src="js/image.js?v=5"></script>
-  <script src="js/github.js?v=5"></script>
-  <script src="js/admin.js?v=5"></script>
+  <script src="js/github.js?v=5.1"></script>
+  <script src="js/admin.js?v=5.1"></script>
 </body>
 </html>
