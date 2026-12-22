@@ -2,6 +2,7 @@ const fs = require("fs"), path = require("path"), http = require("http"), assert
 const { chromium } = require(process.env.LACE_NODE_MODULES ? path.join(process.env.LACE_NODE_MODULES, "playwright") : "playwright");
 const root = path.resolve(__dirname, "..");
 async function main() {
+  const count = require("../data/index.json").samples.length;
   const server = http.createServer((req, res) => {
     const file = path.resolve(root, "." + decodeURIComponent(new URL(req.url, "http://localhost").pathname));
     if (!file.startsWith(root + path.sep)) { res.writeHead(403).end(); return; }
@@ -19,10 +20,10 @@ async function main() {
     }
     const base = "http://127.0.0.1:" + server.address().port;
     await page.goto(base + "/index.html");
-    await page.waitForFunction(() => document.querySelector("#libCount").textContent.includes("90"));
+    await page.waitForFunction(n => document.querySelector("#libCount").textContent.includes(String(n)), count);
     await page.evaluate(() => localStorage.setItem("lace-search-prefs", JSON.stringify({ count: 5, threshold: 100 })));
     await page.reload();
-    await page.waitForFunction(() => document.querySelector("#libCount").textContent.includes("90"));
+    await page.waitForFunction(n => document.querySelector("#libCount").textContent.includes(String(n)), count);
     await page.locator("#file").setInputFiles(path.join(root, "scripts/fixtures/real-photo-2.jpg"));
     const start = Date.now();
     await page.locator("#search").click();
@@ -66,19 +67,20 @@ async function main() {
     await page.setViewportSize({ width: 390, height: 844 });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "mobile layout must not overflow");
     await page.goto(base + "/admin.html");
-    await page.waitForFunction(() => document.querySelectorAll(".lib-card").length === 90);
+    await page.waitForFunction(n => document.querySelectorAll(".lib-card").length === n, count);
     const oldIndex = JSON.parse(fs.readFileSync(path.join(root, "data/index.json"), "utf8"));
+    delete oldIndex.format;
     oldIndex.version = 2; oldIndex.samples.forEach(s => delete s.local);
     await page.route("**/data/index.json?*", route => route.fulfill({ contentType: "application/json", body: JSON.stringify(oldIndex) }));
     await page.reload();
-    await page.waitForFunction(() => document.querySelectorAll(".lib-card").length === 90);
+    await page.waitForFunction(n => document.querySelectorAll(".lib-card").length === n, count);
     await page.goto(base + "/index.html");
     await page.waitForFunction(() => document.querySelector("#libCount").textContent.includes("待重建"));
     await page.locator("#file").setInputFiles(path.join(root, "scripts/fixtures/real-photo.jpg"));
     await page.locator("#search").click();
     assert.equal(await page.locator("#grid .card").count(), 0, "old indices must not be searched with new features");
     assert.equal(errors.length, 0, errors.join("\n"));
-    const result = { special, winner: "s060", score: Number(score), visibleCandidates: 10, oldPhotoWinner: "s067", elapsedMs, desktopAndMobile: true, adminSamples: 90, oldIndexRecordsPreserved: true };
+    const result = { special, winner: "s060", score: Number(score), visibleCandidates: 10, oldPhotoWinner: "s067", elapsedMs, desktopAndMobile: true, adminSamples: count, oldIndexRecordsPreserved: true };
     fs.writeFileSync(path.join(root, "scripts/tmp/ui-results.json"), JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result, null, 2));
   } finally { if (browser) await browser.close(); await new Promise(r => server.close(r)); }

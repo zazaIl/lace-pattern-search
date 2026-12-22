@@ -27,6 +27,7 @@
     const step = opts.step || "访问 GitHub";
     const res = await fetch("https://api.github.com" + path, {
       method: opts.method || "GET",
+      cache: "no-store",
       headers: {
         Accept: opts.accept || "application/vnd.github+json",
         Authorization: "Bearer " + token,
@@ -74,6 +75,7 @@
   function normalizeIndex(index) {
     const samples = Array.isArray(index && index.samples) ? index.samples : [];
     return {
+      ...index,
       version: index && Number.isInteger(index.version) ? index.version : LaceFeatures.VERSION,
       updated: index && index.updated ? index.updated : null,
       samples: samples.filter(function (sample) {
@@ -96,19 +98,51 @@
     };
   }
 
-  async function readIndex(token) {
-    const data = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/contents/" + cfg.indexPath + "?ref=" + cfg.branch, {
+  async function readIndex(token, ref = cfg.branch) {
+    const data = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/contents/" + cfg.indexPath + "?ref=" + ref, {
       accept: "application/vnd.github.raw+json", step: "读取样本索引"
     });
     if (!Array.isArray(data?.samples)) throw new Error("读取样本索引失败。GitHub 返回的索引格式不正确。");
+    if (data.format) return LaceCatalog.validate(data);
     return normalizeIndex(data);
+  }
+
+  async function head(token) {
+    const ref = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/ref/heads/" + cfg.branch, { step: "读取仓库分支" });
+    return ref.object.sha;
+  }
+
+  async function update(token, spec) {
+    const blobs = new Map();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const parent = await head(token);
+      const index = await readIndex(token, parent);
+      if (!index.format) throw new Error("目录尚未升级，请刷新后重试。");
+      const before = new Set(index.samples.map(s => s.chunk));
+      const files = spec.change(index);
+      if (!files) return index;
+      LaceCatalog.validate(index);
+      index.updated = new Date().toISOString();
+      const remaining = new Set(index.samples.map(s => s.chunk));
+      const deletions = [...(spec.deletions || []), ...[...before].filter(path => !remaining.has(path))];
+      files.push({ path: cfg.indexPath, text: JSON.stringify(index, null, 2), label: "正在更新样本目录" });
+      try {
+        await commitFiles(token, { ...spec, files, deletions, parent, blobs });
+        return index;
+      } catch (error) {
+        if (!error.updatingRef || (error.status && ![409, 422].includes(error.status) && error.status < 500)) throw error;
+        const latest = await head(token);
+        if (latest === parent || attempt === 4) throw error;
+        spec.onProgress?.("正在合并其他用户的新提交…", null);
+        await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+      }
+    }
   }
 
   async function commitFiles(token, spec) {
     const onProgress = spec.onProgress || function () {};
     onProgress("正在读取云端样品库…", null);
-    const refData = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/ref/heads/" + cfg.branch, { step: "读取仓库分支" });
-    const parent = refData.object.sha;
+    const parent = spec.parent || await head(token);
     const commit = await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/commits/" + parent, { step: "读取最新提交" });
     const files = spec.files || [];
     const deletions = spec.deletions || [];
@@ -119,15 +153,16 @@
       const body = file.text != null
         ? { content: file.text, encoding: "utf-8" }
         : { content: file.base64, encoding: "base64" };
-      const blob = await withRetry(function () {
+      const blob = spec.blobs?.get(file.path) || await withRetry(function () {
         return gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/blobs", {
-          method: "POST", body: body, step: file.path === cfg.indexPath ? "上传样本索引" : "上传样品图片"
+          method: "POST", body: body, step: file.text != null ? "上传样本索引" : "上传样品图片"
         });
       });
+      if (file.path !== cfg.indexPath) spec.blobs?.set(file.path, blob);
       tree.push({ path: file.path, mode: "100644", type: "blob", sha: blob.sha });
     }
     deletions.forEach(function (path) {
-      if (!LacePaths.isSampleFile(path)) throw new Error("拒绝删除样品目录以外的文件。");
+      if (!LacePaths.isSampleFile(path) && !/^data\/chunks\/[a-z0-9-]+\.json$/.test(path)) throw new Error("拒绝删除样品目录以外的文件。");
       tree.push({ path: path, mode: "100644", type: "blob", sha: null });
     });
     onProgress("正在更新索引…", 0.96);
@@ -144,7 +179,10 @@
     await gh(token, "/repos/" + cfg.owner + "/" + cfg.repo + "/git/refs/heads/" + cfg.branch, {
       method: "PATCH",
       step: "更新 " + cfg.branch + " 分支",
-      body: { sha: nextCommit.sha }
+      body: { sha: nextCommit.sha, force: false }
+    }).catch(function (error) {
+      error.updatingRef = true;
+      throw error;
     });
     onProgress("已写入云端", 1);
     return nextCommit.sha;
@@ -169,6 +207,7 @@
   window.LaceGitHub = {
     verify: verify,
     readIndex: readIndex,
+    update,
     commitFiles: commitFiles,
     blobToBase64: blobToBase64,
     rawUrl: rawUrl,

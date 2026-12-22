@@ -109,6 +109,7 @@
           class: "btn btn-ghost",
           text: "移除",
           onclick: function () {
+            if (state.busy) return;
             URL.revokeObjectURL(item.url);
             state.queue = state.queue.filter(function (other) { return other !== item; });
             renderQueue();
@@ -241,6 +242,7 @@
   }
 
   function addFiles(files) {
+    if (state.busy) return;
     const accepted = [];
     Array.prototype.forEach.call(files, function (file) {
       if (!LaceImage.isSupported(file)) {
@@ -264,6 +266,7 @@
     }
     slice.forEach(function (file) {
       state.queue.push({
+        id: createId(),
         file: file,
         name: LaceImage.nameFromFile(file),
         url: URL.createObjectURL(file)
@@ -288,7 +291,7 @@
         setProgress("正在计算纹理索引 " + (i + 1) + " / " + pending.length, i / pending.length);
         const item = pending[i];
         const analyzed = await LaceImage.analyzeFile(item.file, { trimHeader: true });
-        const id = createId();
+        const id = item.id;
         prepared.push({
           id: id,
           name: LaceImage.cleanName(item.name),
@@ -300,22 +303,6 @@
         });
         await new Promise(function (resolve) { setTimeout(resolve, 0); });
       }
-      const index = await LaceGitHub.readIndex(state.token);
-      if (index.samples.length && (index.version !== LaceFeatures.VERSION || !index.samples.every(LaceFeatures.usableSample))) {
-        throw new Error("请先重新计算全部样品索引，再上传新样品。");
-      }
-      prepared.forEach(function (item) {
-        index.samples.push({
-          id: item.id,
-          name: item.name,
-          file: item.file,
-          patches: item.patches,
-          shape: item.shape,
-          local: item.local
-        });
-      });
-      index.version = LaceFeatures.VERSION;
-      index.updated = new Date().toISOString();
       const files = [];
       for (let i = 0; i < prepared.length; i += 1) {
         files.push({
@@ -324,23 +311,25 @@
           label: "正在上传图片 " + (i + 1) + " / " + prepared.length
         });
       }
-      files.push({
-        path: window.LACE_CONFIG.indexPath,
-        text: JSON.stringify(index, null, 2),
-        label: "正在更新索引"
-      });
-      await LaceGitHub.commitFiles(state.token, {
-        message: prepared.length === 1
-          ? "添加样品 " + prepared[0].name
-          : "添加 " + prepared.length + " 个花边样品",
-        files: files,
-        onProgress: setProgress
+      const additions = prepared.map(({ blob, ...sample }) => sample);
+      const batch = crypto.randomUUID();
+      state.index = await LaceGitHub.update(state.token, {
+        message: prepared.length === 1 ? "添加样品 " + prepared[0].name : "添加 " + prepared.length + " 个花边样品",
+        onProgress: setProgress,
+        change(index) {
+          if (index.version !== LaceFeatures.VERSION) throw new Error("请先重新计算全部样品索引。");
+          const ids = new Set(index.samples.map(sample => sample.id));
+          const missing = additions.filter(sample => !ids.has(sample.id));
+          if (!missing.length) return null;
+          if (missing.length !== additions.length) throw new Error("已有部分样品入库，请刷新并核对编号。");
+          return files.concat(LaceCatalog.append(index, missing, batch));
+        }
       });
       pending.forEach(function (item) { URL.revokeObjectURL(item.url); });
       state.queue = [];
       renderQueue();
-      await refreshIndex();
-      LaceUI.toast("已写入云端。公开页面通常会在一两分钟内更新。");
+      renderLibrary();
+      LaceUI.toast("写入成功，样品库现有 " + state.index.samples.length + " 件。公开页面发布后请刷新。");
     } catch (err) {
       const message = err.message || "上传失败";
       showUploadError(message);
@@ -357,33 +346,29 @@
       LaceUI.toast("请先验证当前令牌，才能保存编号。");
       return;
     }
-    const edits = {};
+    const edits = new Map();
     libraryEl.querySelectorAll("[data-id]").forEach(function (input) {
-      edits[input.dataset.id] = LaceImage.cleanName(input.value);
+      const original = state.index.samples.find(s => s.id === input.dataset.id);
+      const name = LaceImage.cleanName(input.value);
+      if (original && name !== original.name) edits.set(original.id, { previous: original.name, name });
     });
+    if (!edits.size) return LaceUI.toast("编号没有变化。");
     setBusy(true);
-    setProgress("正在保存品名编号…", null);
     try {
-      const index = await LaceGitHub.readIndex(state.token);
-      let changed = 0;
-      index.samples.forEach(function (sample) {
-        if (!Object.prototype.hasOwnProperty.call(edits, sample.id)) return;
-        if (edits[sample.id] !== sample.name) {
-          sample.name = edits[sample.id];
-          changed += 1;
+      state.index = await LaceGitHub.update(state.token, {
+        message: "更新品名编号", onProgress: setProgress,
+        change(index) {
+          for (const [id, edit] of edits) {
+            const sample = index.samples.find(s => s.id === id);
+            if (!sample || (sample.name !== edit.previous && sample.name !== edit.name)) {
+              throw new Error("同一件样品已被修改，请刷新后核对。");
+            }
+            sample.name = edit.name;
+          }
+          return [];
         }
       });
-      if (!changed) {
-        LaceUI.toast("编号没有变化。");
-        return;
-      }
-      index.updated = new Date().toISOString();
-      await LaceGitHub.commitFiles(state.token, {
-        message: "更新品名编号",
-        files: [{ path: window.LACE_CONFIG.indexPath, text: JSON.stringify(index, null, 2) }],
-        onProgress: setProgress
-      });
-      await refreshIndex();
+      renderLibrary();
       LaceUI.toast("品名编号已更新。");
     } catch (err) {
       LaceUI.toast(err.message || "保存失败");
@@ -404,16 +389,18 @@
     setBusy(true);
     setProgress("正在删除样品…", null);
     try {
-      const index = await LaceGitHub.readIndex(state.token);
-      index.samples = index.samples.filter(function (item) { return item.id !== sample.id; });
-      index.updated = new Date().toISOString();
-      await LaceGitHub.commitFiles(state.token, {
+      state.index = await LaceGitHub.update(state.token, {
         message: "删除样品 " + (sample.name || sample.id),
-        files: [{ path: window.LACE_CONFIG.indexPath, text: JSON.stringify(index, null, 2) }],
-        deletions: [sample.file],
-        onProgress: setProgress
+        deletions: [sample.file], onProgress: setProgress,
+        change(index) {
+          const current = index.samples.find(s => s.id === sample.id);
+          if (!current) return null;
+          if (current.file !== sample.file || current.name !== sample.name) throw new Error("样品已变更，请刷新后核对。");
+          index.samples = index.samples.filter(s => s.id !== sample.id);
+          return [];
+        }
       });
-      await refreshIndex();
+      renderLibrary();
       LaceUI.toast("已从云端删除。");
     } catch (err) {
       LaceUI.toast(err.message || "删除失败");
@@ -446,14 +433,18 @@
         sample.shape = features.shape;
         await new Promise(function (resolve) { setTimeout(resolve, 0); });
       }
-      index.version = LaceFeatures.VERSION;
-      index.updated = new Date().toISOString();
-      await LaceGitHub.commitFiles(state.token, {
-        message: "重新计算纹理索引",
-        files: [{ path: window.LACE_CONFIG.indexPath, text: JSON.stringify(index, null, 2) }],
-        onProgress: setProgress
+      const batch = crypto.randomUUID();
+      const rebuilt = index.samples.map(({ chunk, ...sample }) => sample);
+      state.index = await LaceGitHub.update(state.token, {
+        message: "重新计算纹理索引", onProgress: setProgress,
+        change(latest) {
+          if (latest.updated !== index.updated) throw new Error("重建期间样品库发生变化，请重新计算以保留新样品。");
+          latest.version = LaceFeatures.VERSION;
+          latest.samples = [];
+          return LaceCatalog.append(latest, rebuilt, batch);
+        }
       });
-      await refreshIndex();
+      renderLibrary();
       LaceUI.toast("索引已重新计算并写入云端。");
     } catch (err) {
       LaceUI.toast(err.message || "重新计算失败");

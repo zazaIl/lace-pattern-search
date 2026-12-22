@@ -57,9 +57,7 @@
   }
 
   async function loadIndex() {
-    const response = await fetch("data/index.json?t=" + Date.now(), { cache: "no-store" });
-    if (!response.ok) throw new Error("没有读到样品库");
-    const index = await response.json();
+    const index = await LaceCatalog.loadPublic();
     state.index = index;
     state.ready = index.version === LaceFeatures.VERSION;
     renderLibraryMeta();

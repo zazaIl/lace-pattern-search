@@ -32,7 +32,7 @@ async function main() {
     await page.goto("http://127.0.0.1:" + server.address().port + "/index.html");
     const result = await page.evaluate(async ({ rebuild, indexOnly, shard, shards, candidate }) => {
       await LaceLocalFeatures.ready();
-      const index = await (await fetch(shards > 1 || candidate ? "scripts/tmp/candidate-index.json" : "data/index.json")).json();
+      const index = shards > 1 || candidate ? await (await fetch("scripts/tmp/candidate-index.json")).json() : await LaceCatalog.loadPublic();
       if (rebuild) {
         for (let i = 0; i < index.samples.length; i += 1) {
           const s = index.samples[i];
@@ -131,7 +131,7 @@ async function main() {
     fs.mkdirSync(path.join(root, "scripts/tmp"), { recursive: true });
     if (indexOnly) {
       assert.equal(result.version, 5);
-      assert.equal(result.index.samples.length, 90);
+      assert.equal(result.index.samples.length, require("../data/index.json").samples.length);
       fs.writeFileSync(path.join(root, "scripts/tmp/candidate-index.json"), JSON.stringify(result.index));
       console.log("Candidate index prepared for sharded regression; published index unchanged.");
       return;
@@ -160,7 +160,16 @@ async function main() {
     assert(result.variants.every(r => r.target.rank === 1 && r.target.verified && r.target.score >= 0.25 && r.target.score - r.top[1].score >= 0.2), "partial, rotated and grayscale photos must retrieve the correct sample with verified support and a clear margin");
     assert.equal(result.blankMax, 0, "blank images must not match");
     assert.equal(errors.length, 0, errors.join("\n"));
-    if (rebuild) fs.writeFileSync(path.join(root, "data/index.json"), JSON.stringify(result.index, null, 2) + "\n");
+    if (rebuild) {
+      global.window = global;
+      require("../js/config.js");
+      const catalog = require("../js/catalog.js");
+      const rebuilt = { ...result.index, samples: [] };
+      const files = catalog.append(rebuilt, result.index.samples, require("node:crypto").randomUUID());
+      fs.mkdirSync(path.join(root, "data/chunks"), { recursive: true });
+      for (const file of files) fs.writeFileSync(path.join(root, file.path), file.text);
+      fs.writeFileSync(path.join(root, "data/index.json"), JSON.stringify(rebuilt, null, 2) + "\n");
+    }
     console.log(JSON.stringify({ real: result.realRank.slice(0, 3), real2: result.real2Rank.slice(0, 3), libraryTop1: result.library.filter(r => r.winner === r.id).length, total: result.library.length, variants: result.variants, repeatVariants: result.repeatVariants, blankMax: result.blankMax }, null, 2));
     if (rebuild) console.log("Index rebuilt and saved after regression checks.");
   } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }
