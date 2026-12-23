@@ -1,6 +1,6 @@
 {
   "version": 5,
-  "updated": "2026-12-22T09:58:37.881Z",
+  "updated": "2026-12-23T08:25:53.136Z",
   "samples": [
     {
       "id": "s001",
@@ -1333,6 +1333,12 @@
       "name": "d8cb684a68cc85e9b11bf3bb30ea2237",
       "file": "samples/smxyj6ucpfrpekc.jpg",
       "chunk": "data/chunks/777aac3f-be15-48d1-a072-5f75dc73fd8f-0.json"
+    },
+    {
+      "id": "smxzvbiyyf667gc",
+      "name": "4503",
+      "file": "samples/smxzvbiyyf667gc.jpg",
+      "chunk": "data/chunks/99139426-2685-474a-9879-c9b13cc96db2-0.json"
     }
   ],
   "format": "lace-chunks-v1"
