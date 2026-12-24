@@ -1,6 +1,6 @@
 {
   "version": 5,
-  "updated": "2026-12-24T03:19:13.753Z",
+  "updated": "2026-12-24T03:20:59.105Z",
   "samples": [
     {
       "id": "s001",
@@ -10729,6 +10729,54 @@
       "name": "91283",
       "file": "samples/smy0zrvej8rmlfa.jpg",
       "chunk": "data/chunks/dde0f2c6-27ad-4b2e-a409-4d57c44dfcec-16.json"
+    },
+    {
+      "id": "smy0zv2jxn6yn4h",
+      "name": "CD2325",
+      "file": "samples/smy0zv2jxn6yn4h.jpg",
+      "chunk": "data/chunks/79ded64e-eda2-4941-82bf-dc4e66c8cebf-0.json"
+    },
+    {
+      "id": "smy0zv2jzpn13al",
+      "name": "CD2326",
+      "file": "samples/smy0zv2jzpn13al.jpg",
+      "chunk": "data/chunks/79ded64e-eda2-4941-82bf-dc4e66c8cebf-0.json"
+    },
+    {
+      "id": "smy0zv2k0dj0es6",
+      "name": "K11013",
+      "file": "samples/smy0zv2k0dj0es6.jpg",
+      "chunk": "data/chunks/79ded64e-eda2-4941-82bf-dc4e66c8cebf-0.json"
+    },
+    {
+      "id": "smy0zv2k01d5ur0",
+      "name": "CD2318",
+      "file": "samples/smy0zv2k01d5ur0.jpg",
+      "chunk": "data/chunks/79ded64e-eda2-4941-82bf-dc4e66c8cebf-0.json"
+    },
+    {
+      "id": "smy0zv2k066h2fi",
+      "name": "CD2320",
+      "file": "samples/smy0zv2k066h2fi.jpg",
+      "chunk": "data/chunks/79ded64e-eda2-4941-82bf-dc4e66c8cebf-0.json"
+    },
+    {
+      "id": "smy0zv2k0oy8mck",
+      "name": "CD2321",
+      "file": "samples/smy0zv2k0oy8mck.jpg",
+      "chunk": "data/chunks/79ded64e-eda2-4941-82bf-dc4e66c8cebf-0.json"
+    },
+    {
+      "id": "smy0zv2k1q98v44",
+      "name": "CD2322",
+      "file": "samples/smy0zv2k1q98v44.jpg",
+      "chunk": "data/chunks/79ded64e-eda2-4941-82bf-dc4e66c8cebf-0.json"
+    },
+    {
+      "id": "smy0zv2k1ryr93i",
+      "name": "CD2324",
+      "file": "samples/smy0zv2k1ryr93i.jpg",
+      "chunk": "data/chunks/79ded64e-eda2-4941-82bf-dc4e66c8cebf-0.json"
     }
   ],
   "format": "lace-chunks-v1"
